@@ -53,7 +53,14 @@ private fun readGaugeJson(address: String): String {
 internal data class RhineForecast(val tomorrow: String, val dayAfter: String, val source: String = "PEGELONLINE WV")
 
 internal fun fetchDuisburgForecast(): RhineForecast? {
-    return runCatching { fetchElwisForecast() }.getOrNull() ?: fetchPegelForecast()
+    val elwis = runCatching { fetchElwisForecast() }.getOrNull()
+    if (elwis != null && elwis.tomorrow != "— cm" && elwis.dayAfter != "— cm") return elwis
+    val pegel = runCatching { fetchPegelForecast() }.getOrNull()
+    if (elwis == null) return pegel
+    if (pegel == null) return elwis
+    val tomorrow = if (elwis.tomorrow == "— cm") pegel.tomorrow else elwis.tomorrow
+    val dayAfter = if (elwis.dayAfter == "— cm") pegel.dayAfter else elwis.dayAfter
+    return RhineForecast(tomorrow, dayAfter, "ELWIS / BfG + PEGELONLINE WV")
 }
 
 private fun fetchPegelForecast(): RhineForecast? {
