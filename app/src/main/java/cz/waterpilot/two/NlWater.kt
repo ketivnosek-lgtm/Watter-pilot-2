@@ -29,7 +29,10 @@ private fun requestNl(station: String, meta: JSONObject, start: Instant, end: In
         c.requestMethod = "POST"; c.connectTimeout = 8000; c.readTimeout = 12000; c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json")
         c.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-        val obj = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+        if (c.responseCode == 204 || c.responseCode !in 200..299) return emptyList()
+        val body = c.inputStream.bufferedReader().use { it.readText() }
+        if (body.isBlank()) return emptyList()
+        val obj = JSONObject(body)
         if (!obj.optBoolean("Succesvol")) return emptyList()
         val arr = obj.optJSONArray("WaarnemingenLijst") ?: return emptyList()
         (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.filter { it.optJSONObject("Locatie")?.optString("Code")?.equals(station, true) == true }
@@ -54,7 +57,7 @@ private fun points(series: List<JSONObject>, process: String): List<NlPoint> = s
 }
 internal fun fetchNlWater(page: Int): NlWater? {
     val stations = when(page) {
-        1 -> listOf("rotterdam.nieuwemaas.boompjes", "rotterdam.lekhaven", "rotterdam.eemhaven")
+        1 -> listOf("rotterdam.ijzerwerkerkade", "rotterdam.nieuwemaas.boerengat", "rotterdam.nieuwemaas.boompjes", "rotterdam.lekhaven", "rotterdam.eemhaven")
         2 -> listOf("hansweert")
         3 -> listOf("terneuzen")
         4 -> listOf("yerseke")
@@ -64,6 +67,8 @@ internal fun fetchNlWater(page: Int): NlWater? {
     val start = now.minus(3, ChronoUnit.HOURS)
     val end = now.plus(36, ChronoUnit.HOURS)
     var best: NlWater? = null
+    var measured: Pair<String, NlPoint>? = null
+    var tides: NlWater? = null
     fun completeness(w: NlWater) = listOf(w.level, w.high, w.low).count { it != null }
     for (station in stations) {
         val level = points(requestNl(station, metadata("meting"), start, now), "meting").filter { !it.time.isAfter(now) }.maxByOrNull { it.time }
@@ -80,6 +85,13 @@ internal fun fetchNlWater(page: Int): NlWater? {
             if (low == null) low = peaks.firstOrNull { it[1].cm < it[0].cm && it[1].cm <= it[2].cm }?.get(1)
         }
         val candidate = NlWater(station, level, high, low, Instant.now())
+        if (level != null && measured == null) measured = station to level
+        if (high != null && low != null && tides == null) tides = candidate
+        if (page == 1 && measured != null && tides != null) {
+            val (levelStation, reading) = measured
+            val tide = tides
+            return NlWater("hladina: $levelStation; astronomický příliv/odliv: ${tide.station}", reading, tide.high, tide.low, Instant.now())
+        }
         val score = completeness(candidate)
         if (score == 3) return candidate
         if (score > (best?.let { completeness(it) } ?: 0)) best = candidate
